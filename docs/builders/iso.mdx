@@ -27,10 +27,6 @@ to you to use it or delete it.
 
 @include 'builder/proxmox/common/Config.mdx'
 
-### Required:
-
-@include 'builder/proxmox/iso/Config-required.mdx'
-
 ### Optional:
 
 @include 'builder/proxmox/common/Config-not-required.mdx'
@@ -246,3 +242,52 @@ build {
 }
 ```
 
+## Example: Ubuntu cloud image
+
+Instead of booting an installer, a disk can be imported from a cloud image. The
+Proxmox node downloads the image into `import_storage_pool`, verifies it against
+the checksum and copies it into the disk, which `disk_size` then grows. No
+`boot_iso` is needed: the imported disk boots the VM, and cloud-init configures
+it from a `cidata` ISO.
+
+```hcl
+source "proxmox-iso" "ubuntu-minimal" {
+  proxmox_url = "https://my-proxmox.my-domain:8006/api2/json"
+  username    = "apiuser@pve"
+  password    = "supersecret"
+  node        = "my-proxmox"
+
+  scsi_controller = "virtio-scsi-single"
+  boot            = "order=scsi0"
+  disks {
+    type                = "scsi"
+    storage_pool        = "local-lvm"
+    disk_size           = "15G"
+    io_thread           = true
+    discard             = true
+    import_url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img"
+    import_checksum     = "file:https://cloud-images.ubuntu.com/minimal/releases/noble/release/SHA256SUMS"
+    import_storage_pool = "local"
+    # Ubuntu cloud images are qcow2 behind an .img name
+    import_filename     = "ubuntu-24.04-minimal-cloudimg-amd64.qcow2"
+  }
+  additional_iso_files {
+    cd_files         = ["./cidata/meta-data", "./cidata/user-data"]
+    cd_label         = "cidata"
+    iso_storage_pool = "local"
+    unmount          = true
+  }
+  network_adapters {
+    bridge = "vmbr0"
+    model  = "virtio"
+  }
+
+  ssh_username  = "packer"
+  ssh_password  = "packer"
+  template_name = "ubuntu-24.04-minimal"
+}
+
+build {
+  sources = ["source.proxmox-iso.ubuntu-minimal"]
+}
+```

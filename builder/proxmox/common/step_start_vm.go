@@ -265,6 +265,26 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 	// info available in the vmref type.
 	state.Put("instance_id", int(vmr.VmId()))
 
+	if slices.ContainsFunc(c.Disks, diskConfig.imported) {
+		resizer, ok := client.(importedDiskResizer)
+		if !ok {
+			err := fmt.Errorf("the Proxmox client cannot resize disks")
+			state.Put("error", err)
+			ui.Error(err.Error())
+			return multistep.ActionHalt
+		}
+		warnings, err := resizeImportedDisks(ctx, resizer, vmr, c.Disks)
+		for _, w := range warnings {
+			ui.Sayf("Warning: %s", w)
+		}
+		if err != nil {
+			err = fmt.Errorf("error resizing imported disk: %s", err)
+			state.Put("error", err)
+			ui.Error(err.Error())
+			return multistep.ActionHalt
+		}
+	}
+
 	ui.Say("Starting VM")
 	_, err = client.StartVm(ctx, vmr)
 	if err != nil {
@@ -488,17 +508,10 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 
 	// Map Hard Disks, the ones with a fixed index first so the others do not take their slots
 	for _, idx := range indexedDisksFirst(disks) {
-		tmpSize, _ := strconv.ParseInt(disks[idx].Size[:len(disks[idx].Size)-1], 10, 0)
+		// An imported disk is created at the size of its image; stepStartVM grows it with resizeImportedDisks after creating the VM.
 		size := proxmox.QemuDiskSize(0)
-		switch disks[idx].Size[len(disks[idx].Size)-1:] {
-		case "T":
-			size = proxmox.QemuDiskSize(tmpSize) * 1073741824
-		case "G":
-			size = proxmox.QemuDiskSize(tmpSize) * 1048576
-		case "M":
-			size = proxmox.QemuDiskSize(tmpSize) * 1024
-		case "K":
-			size = proxmox.QemuDiskSize(tmpSize)
+		if !disks[idx].imported() {
+			size = parseDiskSize(disks[idx].Size)
 		}
 		backup := !disks[idx].ExcludeFromBackup
 		replicate := !disks[idx].SkipReplication
@@ -509,6 +522,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				Disk: &proxmox.QemuIdeDisk{
 					SizeInKibibytes: size,
 					Storage:         disks[idx].StoragePool,
+					ImportFrom:      disks[idx].ImportFrom,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),
 					Format:          proxmox.QemuDiskFormat(disks[idx].DiskFormat),
@@ -522,6 +536,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				if err := setDiskSlot(&ideDisks, "ide", disks[idx].Index, &dev); err != nil {
 					errs = packersdk.MultiErrorAppend(errs, err)
 				}
+				disks[idx].AssignedDeviceIndex = "ide" + disks[idx].Index
 				continue
 			}
 			for {
@@ -543,6 +558,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 						ValueOf(&ideDisks).Elem().
 						FieldByName(fmt.Sprintf("Disk_%d", ideCount)).
 						Set(reflect.ValueOf(&dev))
+					disks[idx].AssignedDeviceIndex = fmt.Sprintf("ide%d", ideCount)
 					ideCount++
 					break
 				}
@@ -555,6 +571,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				Disk: &proxmox.QemuScsiDisk{
 					SizeInKibibytes: size,
 					Storage:         disks[idx].StoragePool,
+					ImportFrom:      disks[idx].ImportFrom,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),
 					Format:          proxmox.QemuDiskFormat(disks[idx].DiskFormat),
@@ -570,6 +587,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				if err := setDiskSlot(&scsiDisks, "scsi", disks[idx].Index, &dev); err != nil {
 					errs = packersdk.MultiErrorAppend(errs, err)
 				}
+				disks[idx].AssignedDeviceIndex = "scsi" + disks[idx].Index
 				continue
 			}
 			for {
@@ -586,6 +604,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 						ValueOf(&scsiDisks).Elem().
 						FieldByName(fmt.Sprintf("Disk_%d", scsiCount)).
 						Set(reflect.ValueOf(&dev))
+					disks[idx].AssignedDeviceIndex = fmt.Sprintf("scsi%d", scsiCount)
 					scsiCount++
 					break
 				}
@@ -597,6 +616,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				Disk: &proxmox.QemuSataDisk{
 					SizeInKibibytes: size,
 					Storage:         disks[idx].StoragePool,
+					ImportFrom:      disks[idx].ImportFrom,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),
 					Format:          proxmox.QemuDiskFormat(disks[idx].DiskFormat),
@@ -610,6 +630,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				if err := setDiskSlot(&sataDisks, "sata", disks[idx].Index, &dev); err != nil {
 					errs = packersdk.MultiErrorAppend(errs, err)
 				}
+				disks[idx].AssignedDeviceIndex = "sata" + disks[idx].Index
 				continue
 			}
 			for {
@@ -626,6 +647,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 						ValueOf(&sataDisks).Elem().
 						FieldByName(fmt.Sprintf("Disk_%d", sataCount)).
 						Set(reflect.ValueOf(&dev))
+					disks[idx].AssignedDeviceIndex = fmt.Sprintf("sata%d", sataCount)
 					sataCount++
 					break
 				}
@@ -637,6 +659,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				Disk: &proxmox.QemuVirtIODisk{
 					SizeInKibibytes: size,
 					Storage:         disks[idx].StoragePool,
+					ImportFrom:      disks[idx].ImportFrom,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),
 					Format:          proxmox.QemuDiskFormat(disks[idx].DiskFormat),
@@ -651,6 +674,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 				if err := setDiskSlot(&virtIODisks, "virtio", disks[idx].Index, &dev); err != nil {
 					errs = packersdk.MultiErrorAppend(errs, err)
 				}
+				disks[idx].AssignedDeviceIndex = "virtio" + disks[idx].Index
 				continue
 			}
 			for {
@@ -667,6 +691,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 						ValueOf(&virtIODisks).Elem().
 						FieldByName(fmt.Sprintf("Disk_%d", virtIOCount)).
 						Set(reflect.ValueOf(&dev))
+					disks[idx].AssignedDeviceIndex = fmt.Sprintf("virtio%d", virtIOCount)
 					virtIOCount++
 					break
 				}
@@ -781,6 +806,86 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 }
 
 // indexedDisksFirst returns the disk positions with the disks that have a fixed index first.
+type importedDiskResizer interface {
+	GetVmConfig(ctx context.Context, vmr *proxmox.VmRef) (vmConfig map[string]interface{}, err error)
+	ResizeQemuDiskRaw(ctx context.Context, vmr *proxmox.VmRef, disk string, size string) (exitStatus interface{}, err error)
+}
+
+var _ importedDiskResizer = &proxmox.Client{}
+
+// resizeImportedDisks grows each imported disk with a disk_size to that size. An imported disk is created at the
+// size of its image, and Proxmox cannot shrink a disk, so a disk_size below the image size is skipped with a warning.
+func resizeImportedDisks(ctx context.Context, client importedDiskResizer, vmr *proxmox.VmRef, disks []diskConfig) ([]string, error) {
+	var warnings []string
+	var vmConfig map[string]interface{}
+	for _, disk := range disks {
+		if !disk.imported() || disk.Size == "" {
+			continue
+		}
+		if vmConfig == nil {
+			var err error
+			if vmConfig, err = client.GetVmConfig(ctx, vmr); err != nil {
+				return warnings, err
+			}
+		}
+		dev := disk.AssignedDeviceIndex
+		raw, _ := vmConfig[dev].(string)
+		current, ok := diskSizeFromConfig(raw)
+		if !ok {
+			return warnings, fmt.Errorf("cannot read the size of %s from %q", dev, raw)
+		}
+		want := parseDiskSize(disk.Size)
+		if want <= current {
+			if want < current {
+				warnings = append(warnings, fmt.Sprintf("disk_size %s of %s is smaller than the imported image, keeping the image size", disk.Size, dev))
+			}
+			continue
+		}
+		log.Printf("Resizing imported disk %s to %s", dev, disk.Size)
+		if _, err := client.ResizeQemuDiskRaw(ctx, vmr, dev, disk.Size); err != nil {
+			return warnings, fmt.Errorf("%s: %w", dev, err)
+		}
+	}
+	return warnings, nil
+}
+
+// diskSizeFromConfig reads the size option, such as "size=3584M", from a disk entry of the VM config.
+func diskSizeFromConfig(raw string) (proxmox.QemuDiskSize, bool) {
+	for _, opt := range strings.Split(raw, ",") {
+		if v, ok := strings.CutPrefix(opt, "size="); ok {
+			// Proxmox writes a size that is not a whole number of KiB as plain bytes.
+			if bytes, err := strconv.ParseInt(v, 10, 64); err == nil {
+				return proxmox.QemuDiskSize((bytes + 1023) / 1024), bytes > 0
+			}
+			size := parseDiskSize(v)
+			return size, size > 0
+		}
+	}
+	return 0, false
+}
+
+// parseDiskSize converts a disk_size such as "20G" to kibibytes. It returns 0 for an empty or malformed size.
+func parseDiskSize(raw string) proxmox.QemuDiskSize {
+	if len(raw) < 2 {
+		return 0
+	}
+	n, err := strconv.ParseInt(raw[:len(raw)-1], 10, 0)
+	if err != nil {
+		return 0
+	}
+	switch raw[len(raw)-1:] {
+	case "T":
+		return proxmox.QemuDiskSize(n) * 1073741824
+	case "G":
+		return proxmox.QemuDiskSize(n) * 1048576
+	case "M":
+		return proxmox.QemuDiskSize(n) * 1024
+	case "K":
+		return proxmox.QemuDiskSize(n)
+	}
+	return 0
+}
+
 func indexedDisksFirst(disks []diskConfig) []int {
 	order := make([]int, 0, len(disks))
 	for i := range disks {

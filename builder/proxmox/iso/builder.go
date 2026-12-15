@@ -34,7 +34,9 @@ func (b *Builder) Run(ctx context.Context, ui packersdk.Ui, hook packersdk.Hook)
 
 	// prepend boot iso device to any defined additional_isos
 	var isoArray []proxmox.ISOsConfig
-	isoArray = append(isoArray, b.config.BootISO)
+	if bootISOSet(b.config.BootISO) {
+		isoArray = append(isoArray, b.config.BootISO)
+	}
 	isoArray = append(isoArray, b.config.ISOs...)
 	b.config.ISOs = isoArray
 

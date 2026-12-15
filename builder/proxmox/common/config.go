@@ -12,7 +12,9 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -364,8 +366,44 @@ type diskConfig struct {
 	// This option is deprecated.
 	StoragePoolType string `mapstructure:"storage_pool_type"`
 	// The size of the disk, including a unit suffix, such
-	// as `10G` to indicate 10 gigabytes.
+	// as `10G` to indicate 10 gigabytes. Defaults to `20G`, except for an
+	// imported disk (`import_from` or `import_url`): that one keeps the size
+	// of the image unless `disk_size` is larger, which grows it after the import.
 	Size string `mapstructure:"disk_size"`
+	// Fill the disk with the content of an existing volume instead of creating
+	// an empty disk, for example a cloud image staged on file-based storage:
+	// `local:import/noble-minimal-cloudimg-amd64.qcow2`. Proxmox copies the
+	// volume into `storage_pool` when it creates the VM.
+	// Cannot be combined with `import_url`.
+	ImportFrom string `mapstructure:"import_from"`
+	// URL of a disk image (qcow2, raw or vmdk) for the Proxmox node to download
+	// into `import_storage_pool` and import into this disk, as `import_from`
+	// does. The node downloads the file itself; Packer does not. With an
+	// `import_checksum`, the file name carries the first 12 characters of the
+	// checksum, so a later build reuses a file that is already there and a new
+	// image release gets a new file. Of the earlier downloads of the image, the
+	// build keeps the newest and deletes the others, which needs
+	// `Datastore.Allocate` on the storage. Requires a Proxmox VE version that can
+	// download into the `import` content type.
+	ImportURL string `mapstructure:"import_url"`
+	// Checksum of the image at `import_url`, in the format of `iso_checksum`,
+	// for example `sha256:<hash>` or `file:<url of a SHA256SUMS file>`. The
+	// Proxmox node verifies the download against it. Required with
+	// `import_url`; `none` skips the check, and then a file that is already
+	// there is reused whatever its content. When the checksum cannot be
+	// fetched, for example while the image mirror is down, the build uses the
+	// newest earlier download of the image on the node, with a warning, and
+	// fails only if there is none.
+	ImportChecksum string `mapstructure:"import_checksum"`
+	// File-based storage pool with the `import` content type enabled, for
+	// example `local`, to download `import_url` into. Required with
+	// `import_url`. Ceph RBD and LVM pools cannot hold it.
+	ImportStoragePool string `mapstructure:"import_storage_pool"`
+	// File name to store the `import_url` download under. Defaults to the last
+	// element of the URL. It must end in `.qcow2`, `.raw` or `.vmdk`, which
+	// tells Proxmox the image format: set it when the URL ends in something
+	// else, such as the `.img` of Ubuntu cloud images, which are qcow2.
+	ImportFilename string `mapstructure:"import_filename"`
 	// How to cache operations to the disk. Can be
 	// `none`, `writethrough`, `writeback`, `unsafe` or `directsync`.
 	// Defaults to `none`.
@@ -401,6 +439,65 @@ type diskConfig struct {
 	// Disable replication of this disk. When set to true, the disk will not be
 	// replicated via Proxmox storage replication. Defaults to false (replication enabled).
 	SkipReplication bool `mapstructure:"skip_replication"`
+
+	// Device the disk was mapped to, for example `scsi0`. Set when the VM is created.
+	AssignedDeviceIndex string `mapstructure-to-hcl2:",skip"`
+}
+
+// imported reports whether the disk is filled from an image rather than created empty.
+func (d diskConfig) imported() bool {
+	return d.ImportFrom != "" || d.ImportURL != ""
+}
+
+// HasImportedDisk reports whether a disk is filled from an image with import_from or import_url.
+func (c *Config) HasImportedDisk() bool {
+	return slices.ContainsFunc(c.Disks, diskConfig.imported)
+}
+
+// importFileExtensions are the file extensions Proxmox accepts for the import content type.
+var importFileExtensions = []string{".qcow2", ".raw", ".vmdk"}
+
+// importFilename is the file name the import_url download is stored under, before any checksum is added.
+func (d diskConfig) importFilename() string {
+	if d.ImportFilename != "" {
+		return d.ImportFilename
+	}
+	u, err := url.Parse(d.ImportURL)
+	if err != nil {
+		return path.Base(d.ImportURL)
+	}
+	return path.Base(u.Path)
+}
+
+func (d diskConfig) validateImport(idx int) []error {
+	var errs []error
+	if d.ImportURL == "" && (d.ImportChecksum != "" || d.ImportStoragePool != "" || d.ImportFilename != "") {
+		errs = append(errs, fmt.Errorf("disks[%d]: import_checksum, import_storage_pool and import_filename require import_url", idx))
+	}
+	if !d.imported() {
+		return errs
+	}
+	if d.ImportFrom != "" && d.ImportURL != "" {
+		errs = append(errs, fmt.Errorf("disks[%d]: import_from and import_url cannot be used together", idx))
+	}
+	if d.ImportFrom != "" && !strings.Contains(d.ImportFrom, ":") && !strings.HasPrefix(d.ImportFrom, "/") {
+		errs = append(errs, fmt.Errorf("disks[%d].import_from %q must be a volume such as \"local:import/<file>\" or an absolute path", idx, d.ImportFrom))
+	}
+	if d.ImportURL != "" {
+		if d.ImportChecksum == "" {
+			errs = append(errs, fmt.Errorf("disks[%d].import_checksum must be set with import_url, use \"none\" to skip the check", idx))
+		}
+		if d.ImportStoragePool == "" {
+			errs = append(errs, fmt.Errorf("disks[%d].import_storage_pool must be set with import_url", idx))
+		}
+		if name := d.importFilename(); !slices.Contains(importFileExtensions, path.Ext(name)) {
+			errs = append(errs, fmt.Errorf("disks[%d]: import file name %q must end in %s, set import_filename", idx, name, strings.Join(importFileExtensions, ", ")))
+		}
+	}
+	if d.Size != "" && !regexp.MustCompile(`^[0-9]+[KMGT]$`).MatchString(d.Size) {
+		errs = append(errs, fmt.Errorf("disks[%d].disk_size of an imported disk must be a number with a K, M, G or T suffix, got %q", idx, d.Size))
+	}
+	return errs
 }
 
 // Set the efidisk storage options.
@@ -850,10 +947,11 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 			log.Printf("Disk %d format not set, using default 'raw'", idx)
 			c.Disks[idx].DiskFormat = "raw"
 		}
-		if disk.Size == "" {
+		if disk.Size == "" && !disk.imported() {
 			log.Printf("Disk %d size not set, using default '20G'", idx)
 			c.Disks[idx].Size = "20G"
 		}
+		errs = packersdk.MultiErrorAppend(errs, disk.validateImport(idx)...)
 		if disk.CacheMode == "" {
 			log.Printf("Disk %d cache mode not set, using default 'none'", idx)
 			c.Disks[idx].CacheMode = "none"

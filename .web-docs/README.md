@@ -32,6 +32,10 @@ Packer is able to target both ISO and existing Cloud-Init images.
   launching it, then creates a virtual machine template.
 - [proxmox-iso](/packer/integrations/natrontech/proxmox/latest/components/builder/iso) - The proxmox ISO
   builder is able to create new images for use with Proxmox VE. The builder
-  takes an ISO source, runs any provisioning necessary on the image after
-  launching it, then creates a virtual machine template.
+  takes an ISO source, or a cloud image it imports into a disk (`import_url`),
+  runs any provisioning necessary on the image after launching it, then creates
+  a virtual machine template.
+
+This plugin is a fork of [hashicorp/packer-plugin-proxmox](https://github.com/hashicorp/packer-plugin-proxmox).
+See the [differences from upstream](https://github.com/natrontech/packer-plugin-proxmox#differences-from-upstream).
 

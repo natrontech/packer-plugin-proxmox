@@ -304,3 +304,25 @@ func TestBootISOFileFormat(t *testing.T) {
 		t.Errorf("expected an iso_file format error, got %v", err)
 	}
 }
+
+func TestBootISOOptionalWithImportedDisk(t *testing.T) {
+	cfg := mandatoryConfig(t)
+	delete(cfg, "boot_iso")
+	cfg["disks"] = []map[string]interface{}{{"storage_pool": "ceph", "import_from": "local:import/noble.qcow2"}}
+
+	var c Config
+	_, _, err := c.Prepare(cfg)
+	if err != nil {
+		t.Fatalf("expected config without boot_iso but with an imported disk to be valid, got %s", err)
+	}
+	if bootISOSet(c.BootISO) {
+		t.Error("expected no boot ISO to be set")
+	}
+
+	cfg["disks"] = []map[string]interface{}{{"storage_pool": "ceph", "disk_size": "10G"}}
+	var c2 Config
+	_, _, err = c2.Prepare(cfg)
+	if err == nil || !strings.Contains(err.Error(), "must be specified for boot_iso") {
+		t.Errorf("expected boot_iso to be required without an imported disk, got %v", err)
+	}
+}

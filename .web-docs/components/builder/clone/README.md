@@ -445,7 +445,43 @@ Example:
 - `storage_pool_type` (string) - This option is deprecated.
 
 - `disk_size` (string) - The size of the disk, including a unit suffix, such
-  as `10G` to indicate 10 gigabytes.
+  as `10G` to indicate 10 gigabytes. Defaults to `20G`, except for an
+  imported disk (`import_from` or `import_url`): that one keeps the size
+  of the image unless `disk_size` is larger, which grows it after the import.
+
+- `import_from` (string) - Fill the disk with the content of an existing volume instead of creating
+  an empty disk, for example a cloud image staged on file-based storage:
+  `local:import/noble-minimal-cloudimg-amd64.qcow2`. Proxmox copies the
+  volume into `storage_pool` when it creates the VM.
+  Cannot be combined with `import_url`.
+
+- `import_url` (string) - URL of a disk image (qcow2, raw or vmdk) for the Proxmox node to download
+  into `import_storage_pool` and import into this disk, as `import_from`
+  does. The node downloads the file itself; Packer does not. With an
+  `import_checksum`, the file name carries the first 12 characters of the
+  checksum, so a later build reuses a file that is already there and a new
+  image release gets a new file. Of the earlier downloads of the image, the
+  build keeps the newest and deletes the others, which needs
+  `Datastore.Allocate` on the storage. Requires a Proxmox VE version that can
+  download into the `import` content type.
+
+- `import_checksum` (string) - Checksum of the image at `import_url`, in the format of `iso_checksum`,
+  for example `sha256:<hash>` or `file:<url of a SHA256SUMS file>`. The
+  Proxmox node verifies the download against it. Required with
+  `import_url`; `none` skips the check, and then a file that is already
+  there is reused whatever its content. When the checksum cannot be
+  fetched, for example while the image mirror is down, the build uses the
+  newest earlier download of the image on the node, with a warning, and
+  fails only if there is none.
+
+- `import_storage_pool` (string) - File-based storage pool with the `import` content type enabled, for
+  example `local`, to download `import_url` into. Required with
+  `import_url`. Ceph RBD and LVM pools cannot hold it.
+
+- `import_filename` (string) - File name to store the `import_url` download under. Defaults to the last
+  element of the URL. It must end in `.qcow2`, `.raw` or `.vmdk`, which
+  tells Proxmox the image format: set it when the URL ends in something
+  else, such as the `.img` of Ubuntu cloud images, which are qcow2.
 
 - `cache_mode` (string) - How to cache operations to the disk. Can be
   `none`, `writethrough`, `writeback`, `unsafe` or `directsync`.
