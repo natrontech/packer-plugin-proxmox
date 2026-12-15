@@ -132,7 +132,7 @@ type FlatConfig struct {
 	ISOStoragePool            *string                       `mapstructure:"iso_storage_pool" cty:"iso_storage_pool" hcl:"iso_storage_pool"`
 	ISODownloadPVE            *bool                         `mapstructure:"iso_download_pve" cty:"iso_download_pve" hcl:"iso_download_pve"`
 	UnmountISO                *bool                         `mapstructure:"unmount_iso" cty:"unmount_iso" hcl:"unmount_iso"`
-	BootISO                   *proxmox.FlatISOsConfig       `mapstructure:"boot_iso" required:"true" cty:"boot_iso" hcl:"boot_iso"`
+	BootISO                   *proxmox.FlatISOsConfig       `mapstructure:"boot_iso" cty:"boot_iso" hcl:"boot_iso"`
 }
 
 // FlatMapstructure returns a new FlatConfig.

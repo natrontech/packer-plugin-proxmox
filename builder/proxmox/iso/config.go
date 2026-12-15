@@ -66,7 +66,15 @@ type Config struct {
 	//
 	// ```
 	// See [ISOs](#isos) for additional options.
-	BootISO common.ISOsConfig `mapstructure:"boot_iso" required:"true"`
+	//
+	// Required, unless a disk is imported from an image with `import_from` or
+	// `import_url`: that disk boots the VM.
+	BootISO common.ISOsConfig `mapstructure:"boot_iso"`
+}
+
+// bootISOSet reports whether any source for the boot ISO is configured.
+func bootISOSet(iso common.ISOsConfig) bool {
+	return iso.ISOFile != "" || len(iso.ISOUrls) > 0 || iso.RawSingleISOUrl != "" || len(iso.CDFiles) > 0 || len(iso.CDContent) > 0
 }
 
 func (c *Config) Prepare(raws ...interface{}) ([]string, []string, error) {
@@ -113,6 +121,14 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, []string, error) {
 	if c.TargetExtension != "" {
 		warnings = append(warnings, "'iso_target_extension' is deprecated and will be removed in a future release, define the boot iso options in a 'boot_iso' block")
 		c.BootISO.TargetExtension = c.TargetExtension
+	}
+
+	// A disk imported from an image (import_from, import_url) boots the VM by itself, so the boot ISO is optional then.
+	if !bootISOSet(c.BootISO) && c.HasImportedDisk() {
+		if errs != nil && len(errs.Errors) > 0 {
+			return nil, warnings, errs
+		}
+		return nil, warnings, nil
 	}
 
 	// Check Boot ISO config

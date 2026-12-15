@@ -2,10 +2,29 @@
 The `Proxmox` multi-component plugin can be used with HashiCorp [Packer](https://www.packer.io)
 to create custom images. For the full list of available features for this plugin see [docs](docs).
 
-> **Note**
->
-> Releases prior to v1.1.0 were incorrectly registered as `proxmox-promox-iso` and `proxmox-proxmox-clone`.
-> You are encouraged to upgrade any locally installed version of this plugin to v1.1.0. Refer to [Plugin loading issue](https://github.com/hashicorp/packer-plugin-proxmox/issues/119) for more details.
+This is a fork of [hashicorp/packer-plugin-proxmox](https://github.com/hashicorp/packer-plugin-proxmox),
+published as `github.com/natrontech/proxmox`.
+
+## Differences from upstream
+
+Features this fork has and upstream does not (as of upstream `main`, December 2026):
+
+| Feature | Options | Since |
+|---|---|---|
+| Build a template from a cloud image: the Proxmox node downloads the image, verifies its checksum and imports it into a disk, which is grown to `disk_size`. `proxmox-iso` needs no `boot_iso` then. Each image release is downloaded once and reused; older downloads are deleted, except the newest one, which a build falls back to while the checksum cannot be fetched. | `disks`: `import_url`, `import_checksum`, `import_storage_pool`, `import_filename`, or `import_from` for a volume already on the node | v1.6.0 |
+| Pin a disk to a bus slot, for example `scsi0`. On `proxmox-clone`, a disk with the slot of a source disk grows that disk instead of adding one. | `disks`: `index` | v1.5.0 |
+| QEMU guest agent settings | `qemu_guest_agent { type, disable_freeze, fstrim }` | v1.5.0 |
+| Current CPU models, such as `EPYC-Genoa` and `EPYC-Turin`, and further `cpu` options after a comma | `cpu_type = "EPYC-Genoa,flags=+aes"` | v1.5.0 |
+| IPv6-only VMs: the communicator falls back to the VM's IPv6 address when it has no IPv4 address | – | v1.5.0 |
+| Read-only disks | `disks`: `read_only` | v1.4.0 |
+| Set whether cloud-init upgrades packages on first boot of VMs cloned from the template (Proxmox `ciupgrade`) | `cloud_init_upgrade_packages` | v1.3.0 |
+
+The disk option `skip_replication` (in the fork since v1.4.0) behaves the same as upstream's,
+which is on upstream `main` since September 2026 but in no upstream release yet (latest: v1.2.4).
+
+The fork also runs on a newer [proxmox-api-go](https://github.com/Telmate/proxmox-api-go)
+(November 2026, upstream is on October 2024) and ships binaries for Linux, macOS and Windows,
+unsigned by HashiCorp.
 
 
 ## Installation
@@ -25,7 +44,7 @@ Then, run [`packer init`](https://www.packer.io/docs/commands/init).
 packer {
   required_plugins {
     proxmox = {
-      version = ">= 1.2.2"
+      version = ">= 1.6.0"
       source  = "github.com/natrontech/proxmox"
     }
   }

@@ -377,6 +377,11 @@ type FlatdiskConfig struct {
 	StoragePool       *string `mapstructure:"storage_pool" cty:"storage_pool" hcl:"storage_pool"`
 	StoragePoolType   *string `mapstructure:"storage_pool_type" cty:"storage_pool_type" hcl:"storage_pool_type"`
 	Size              *string `mapstructure:"disk_size" cty:"disk_size" hcl:"disk_size"`
+	ImportFrom        *string `mapstructure:"import_from" cty:"import_from" hcl:"import_from"`
+	ImportURL         *string `mapstructure:"import_url" cty:"import_url" hcl:"import_url"`
+	ImportChecksum    *string `mapstructure:"import_checksum" cty:"import_checksum" hcl:"import_checksum"`
+	ImportStoragePool *string `mapstructure:"import_storage_pool" cty:"import_storage_pool" hcl:"import_storage_pool"`
+	ImportFilename    *string `mapstructure:"import_filename" cty:"import_filename" hcl:"import_filename"`
 	CacheMode         *string `mapstructure:"cache_mode" cty:"cache_mode" hcl:"cache_mode"`
 	DiskFormat        *string `mapstructure:"format" cty:"format" hcl:"format"`
 	IOThread          *bool   `mapstructure:"io_thread" cty:"io_thread" hcl:"io_thread"`
@@ -405,6 +410,11 @@ func (*FlatdiskConfig) HCL2Spec() map[string]hcldec.Spec {
 		"storage_pool":        &hcldec.AttrSpec{Name: "storage_pool", Type: cty.String, Required: false},
 		"storage_pool_type":   &hcldec.AttrSpec{Name: "storage_pool_type", Type: cty.String, Required: false},
 		"disk_size":           &hcldec.AttrSpec{Name: "disk_size", Type: cty.String, Required: false},
+		"import_from":         &hcldec.AttrSpec{Name: "import_from", Type: cty.String, Required: false},
+		"import_url":          &hcldec.AttrSpec{Name: "import_url", Type: cty.String, Required: false},
+		"import_checksum":     &hcldec.AttrSpec{Name: "import_checksum", Type: cty.String, Required: false},
+		"import_storage_pool": &hcldec.AttrSpec{Name: "import_storage_pool", Type: cty.String, Required: false},
+		"import_filename":     &hcldec.AttrSpec{Name: "import_filename", Type: cty.String, Required: false},
 		"cache_mode":          &hcldec.AttrSpec{Name: "cache_mode", Type: cty.String, Required: false},
 		"format":              &hcldec.AttrSpec{Name: "format", Type: cty.String, Required: false},
 		"io_thread":           &hcldec.AttrSpec{Name: "io_thread", Type: cty.Bool, Required: false},

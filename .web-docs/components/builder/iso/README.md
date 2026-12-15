@@ -33,41 +33,6 @@ in the image's Cloud-Init settings for provisioning.
 <!-- End of code generated from the comments of the Config struct in builder/proxmox/common/config.go; -->
 
 
-### Required:
-
-<!-- Code generated from the comments of the Config struct in builder/proxmox/iso/config.go; DO NOT EDIT MANUALLY -->
-
-- `boot_iso` (common.ISOsConfig) - Boot ISO attached to the virtual machine.
-  
-  JSON Example:
-  
-  ```json
-  
-  	"boot_iso": {
-  			  "type": "scsi",
-  			  "iso_file": "local:iso/debian-12.5.0-amd64-netinst.iso",
-  			  "unmount": true,
-  			  "iso_checksum": "sha512:33c08e56c83d13007e4a5511b9bf2c4926c4aa12fd5dd56d493c0653aecbab380988c5bf1671dbaea75c582827797d98c4a611f7fb2b131fbde2c677d5258ec9"
-  		}
-  
-  ```
-  HCL2 example:
-  
-  ```hcl
-  
-  	boot_iso {
-  	  type = "scsi"
-  	  iso_file = "local:iso/debian-12.5.0-amd64-netinst.iso"
-  	  unmount = true
-  	  iso_checksum = "sha512:33c08e56c83d13007e4a5511b9bf2c4926c4aa12fd5dd56d493c0653aecbab380988c5bf1671dbaea75c582827797d98c4a611f7fb2b131fbde2c677d5258ec9"
-  	}
-  
-  ```
-  See [ISOs](#isos) for additional options.
-
-<!-- End of code generated from the comments of the Config struct in builder/proxmox/iso/config.go; -->
-
-
 ### Optional:
 
 <!-- Code generated from the comments of the Config struct in builder/proxmox/common/config.go; DO NOT EDIT MANUALLY -->
@@ -250,6 +215,37 @@ in the image's Cloud-Init settings for provisioning.
 - `unmount_iso` (bool) - DEPRECATED. Define Boot ISO config with the `boot_iso` block instead.
   If true, remove the mounted ISO from the template
   after finishing. Defaults to `false`.
+
+- `boot_iso` (common.ISOsConfig) - Boot ISO attached to the virtual machine.
+  
+  JSON Example:
+  
+  ```json
+  
+  	"boot_iso": {
+  			  "type": "scsi",
+  			  "iso_file": "local:iso/debian-12.5.0-amd64-netinst.iso",
+  			  "unmount": true,
+  			  "iso_checksum": "sha512:33c08e56c83d13007e4a5511b9bf2c4926c4aa12fd5dd56d493c0653aecbab380988c5bf1671dbaea75c582827797d98c4a611f7fb2b131fbde2c677d5258ec9"
+  		}
+  
+  ```
+  HCL2 example:
+  
+  ```hcl
+  
+  	boot_iso {
+  	  type = "scsi"
+  	  iso_file = "local:iso/debian-12.5.0-amd64-netinst.iso"
+  	  unmount = true
+  	  iso_checksum = "sha512:33c08e56c83d13007e4a5511b9bf2c4926c4aa12fd5dd56d493c0653aecbab380988c5bf1671dbaea75c582827797d98c4a611f7fb2b131fbde2c677d5258ec9"
+  	}
+  
+  ```
+  See [ISOs](#isos) for additional options.
+  
+  Required, unless a disk is imported from an image with `import_from` or
+  `import_url`: that disk boots the VM.
 
 <!-- End of code generated from the comments of the Config struct in builder/proxmox/iso/config.go; -->
 
@@ -607,7 +603,43 @@ Example:
 - `storage_pool_type` (string) - This option is deprecated.
 
 - `disk_size` (string) - The size of the disk, including a unit suffix, such
-  as `10G` to indicate 10 gigabytes.
+  as `10G` to indicate 10 gigabytes. Defaults to `20G`, except for an
+  imported disk (`import_from` or `import_url`): that one keeps the size
+  of the image unless `disk_size` is larger, which grows it after the import.
+
+- `import_from` (string) - Fill the disk with the content of an existing volume instead of creating
+  an empty disk, for example a cloud image staged on file-based storage:
+  `local:import/noble-minimal-cloudimg-amd64.qcow2`. Proxmox copies the
+  volume into `storage_pool` when it creates the VM.
+  Cannot be combined with `import_url`.
+
+- `import_url` (string) - URL of a disk image (qcow2, raw or vmdk) for the Proxmox node to download
+  into `import_storage_pool` and import into this disk, as `import_from`
+  does. The node downloads the file itself; Packer does not. With an
+  `import_checksum`, the file name carries the first 12 characters of the
+  checksum, so a later build reuses a file that is already there and a new
+  image release gets a new file. Of the earlier downloads of the image, the
+  build keeps the newest and deletes the others, which needs
+  `Datastore.Allocate` on the storage. Requires a Proxmox VE version that can
+  download into the `import` content type.
+
+- `import_checksum` (string) - Checksum of the image at `import_url`, in the format of `iso_checksum`,
+  for example `sha256:<hash>` or `file:<url of a SHA256SUMS file>`. The
+  Proxmox node verifies the download against it. Required with
+  `import_url`; `none` skips the check, and then a file that is already
+  there is reused whatever its content. When the checksum cannot be
+  fetched, for example while the image mirror is down, the build uses the
+  newest earlier download of the image on the node, with a warning, and
+  fails only if there is none.
+
+- `import_storage_pool` (string) - File-based storage pool with the `import` content type enabled, for
+  example `local`, to download `import_url` into. Required with
+  `import_url`. Ceph RBD and LVM pools cannot hold it.
+
+- `import_filename` (string) - File name to store the `import_url` download under. Defaults to the last
+  element of the URL. It must end in `.qcow2`, `.raw` or `.vmdk`, which
+  tells Proxmox the image format: set it when the URL ends in something
+  else, such as the `.img` of Ubuntu cloud images, which are qcow2.
 
 - `cache_mode` (string) - How to cache operations to the disk. Can be
   `none`, `writethrough`, `writeback`, `unsafe` or `directsync`.
@@ -1223,5 +1255,55 @@ build {
       "template_description": "Fedora 29-1.2, generated on {{ isotime \"2006-01-02T15:04:05Z\" }}"
     }
   ]
+}
+```
+
+## Example: Ubuntu cloud image
+
+Instead of booting an installer, a disk can be imported from a cloud image. The
+Proxmox node downloads the image into `import_storage_pool`, verifies it against
+the checksum and copies it into the disk, which `disk_size` then grows. No
+`boot_iso` is needed: the imported disk boots the VM, and cloud-init configures
+it from a `cidata` ISO.
+
+```hcl
+source "proxmox-iso" "ubuntu-minimal" {
+  proxmox_url = "https://my-proxmox.my-domain:8006/api2/json"
+  username    = "apiuser@pve"
+  password    = "supersecret"
+  node        = "my-proxmox"
+
+  scsi_controller = "virtio-scsi-single"
+  boot            = "order=scsi0"
+  disks {
+    type                = "scsi"
+    storage_pool        = "local-lvm"
+    disk_size           = "15G"
+    io_thread           = true
+    discard             = true
+    import_url          = "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-amd64.img"
+    import_checksum     = "file:https://cloud-images.ubuntu.com/minimal/releases/noble/release/SHA256SUMS"
+    import_storage_pool = "local"
+    # Ubuntu cloud images are qcow2 behind an .img name
+    import_filename     = "ubuntu-24.04-minimal-cloudimg-amd64.qcow2"
+  }
+  additional_iso_files {
+    cd_files         = ["./cidata/meta-data", "./cidata/user-data"]
+    cd_label         = "cidata"
+    iso_storage_pool = "local"
+    unmount          = true
+  }
+  network_adapters {
+    bridge = "vmbr0"
+    model  = "virtio"
+  }
+
+  ssh_username  = "packer"
+  ssh_password  = "packer"
+  template_name = "ubuntu-24.04-minimal"
+}
+
+build {
+  sources = ["source.proxmox-iso.ubuntu-minimal"]
 }
 ```

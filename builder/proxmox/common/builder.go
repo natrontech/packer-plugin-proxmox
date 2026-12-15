@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 
 	"github.com/Telmate/proxmox-api-go/proxmox"
 	"github.com/hashicorp/packer-plugin-sdk/communicator"
@@ -103,6 +104,10 @@ func (b *Builder) Run(ctx context.Context, ui packersdk.Ui, hook packersdk.Hook,
 				},
 			)
 		}
+	}
+
+	if slices.ContainsFunc(b.config.Disks, func(d diskConfig) bool { return d.ImportURL != "" }) {
+		preSteps = append(preSteps, &stepDownloadDiskImages{})
 	}
 
 	steps := append(preSteps, coreSteps...)
